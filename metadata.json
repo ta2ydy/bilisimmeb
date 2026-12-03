@@ -1,0 +1,6 @@
+{
+  "name": "Bilişim Durağı",
+  "description": "Ortaokul 5, 6, 7 ve 8. sınıflar için MEB müfredatına uyumlu etkileşimli Bilişim Teknolojileri ve Yazılım öğrenme platformu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
