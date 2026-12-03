@@ -106,7 +106,7 @@ export async function POST(req: NextRequest) {
       improvements: Array.isArray(parsed.improvements) ? parsed.improvements.map(String) : [],
     });
   } catch (error) {
-    const mapped = mapGeminiErrorToTurkish(error);
+    const mapped = mapGeminiErrorToTurkish(error, 'api/evaluate');
     return NextResponse.json({ error: mapped.message }, { status: mapped.status });
   }
 }

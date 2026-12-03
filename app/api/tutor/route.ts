@@ -13,20 +13,39 @@ interface ChatTurn {
 }
 
 interface TutorRequestBody {
-  mode: 'chat' | 'story' | 'notes' | 'scenario';
-  grade: number;
-  lessonCode: string;
-  lessonTitle: string;
-  mebOutcome: string;
+  mode?: 'chat' | 'story' | 'notes' | 'scenario';
+  grade?: number;
+  lessonCode?: string;
+  lessonTitle?: string;
+  mebOutcome?: string;
   lessonSummary?: string;
   message?: string;
   history?: ChatTurn[];
 }
 
 export async function POST(req: NextRequest) {
+  let body: TutorRequestBody;
   try {
-    const body = (await req.json()) as TutorRequestBody;
-    const { mode, grade, lessonCode, lessonTitle, mebOutcome, lessonSummary, message, history } = body;
+    body = (await req.json()) as TutorRequestBody;
+  } catch (parseError) {
+    console.error('[api/tutor] Invalid JSON request body:', parseError);
+    return NextResponse.json(
+      { error: 'Geçersiz istek formatı gönderildi.' },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const {
+      mode = 'chat',
+      grade,
+      lessonCode,
+      lessonTitle,
+      mebOutcome,
+      lessonSummary,
+      message,
+      history,
+    } = body;
 
     if (!grade || !lessonCode || !lessonTitle || !mebOutcome) {
       return NextResponse.json(
@@ -108,10 +127,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const formattedHistory = (history ?? [])
+    const formattedHistory = (Array.isArray(history) ? history : [])
       .slice(-8)
+      .filter((turn) => turn && typeof turn.text === 'string' && turn.text.trim().length > 0)
       .map((turn) => ({
-        role: turn.role,
+        role: (turn.role === 'model' ? 'model' : 'user') as 'user' | 'model',
         parts: [{ text: turn.text }],
       }));
 
@@ -122,7 +142,7 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ reply: response.text ?? '' });
   } catch (error) {
-    const mapped = mapGeminiErrorToTurkish(error);
+    const mapped = mapGeminiErrorToTurkish(error, 'api/tutor');
     return NextResponse.json({ error: mapped.message }, { status: mapped.status });
   }
 }

@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ questions: normalized });
   } catch (error) {
-    const mapped = mapGeminiErrorToTurkish(error);
+    const mapped = mapGeminiErrorToTurkish(error, 'api/quiz');
     return NextResponse.json({ error: mapped.message }, { status: mapped.status });
   }
 }

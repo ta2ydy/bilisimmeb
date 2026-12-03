@@ -1,20 +1,37 @@
 import { GoogleGenAI, type GenerateContentParameters, type GenerateContentResponse } from '@google/genai';
 
-export const GEMINI_MODEL = 'gemini-2.5-flash';
+export const GEMINI_MODEL = 'gemini-4-hydrogen';
 export const GEMINI_FALLBACK_MODELS = [
   GEMINI_MODEL,
-  'gemini-4-hydrogen',
   'gemini-3.1-flash-lite',
+  'gemini-2.5-flash',
 ] as const;
 
+export function resolveGeminiApiKey(): string | null {
+  const raw =
+    process.env.GEMINI_API_KEY ||
+    process.env.VITE_GEMINI_API_KEY ||
+    process.env.API_KEY ||
+    '';
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed === 'MY_GEMINI_API_KEY' ||
+    trimmed === 'your_api_key_here'
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
 export function createGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || !apiKey.trim()) {
+  const apiKey = resolveGeminiApiKey();
+  if (!apiKey) {
     throw new Error('GEMINI_API_KEY_MISSING');
   }
 
   return new GoogleGenAI({
-    apiKey: apiKey.trim(),
+    apiKey,
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -23,15 +40,51 @@ export function createGeminiClient(): GoogleGenAI {
   });
 }
 
+function getErrorStatus(error: unknown): number | undefined {
+  if (typeof error === 'object' && error !== null && 'status' in error) {
+    const status = (error as { status?: unknown }).status;
+    if (typeof status === 'number') return status;
+  }
+  return undefined;
+}
+
 function isModelNotFoundError(error: unknown): boolean {
+  const status = getErrorStatus(error);
+  if (status === 404) return true;
+
   const raw = error instanceof Error ? error.message : String(error);
   const lower = raw.toLowerCase();
   return (
     raw.includes('NOT_FOUND') ||
     raw.includes('404') ||
     lower.includes('not found') ||
+    lower.includes('no longer available') ||
     lower.includes('is not supported for')
   );
+}
+
+function isTransientUpstreamError(error: unknown): boolean {
+  const status = getErrorStatus(error);
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+
+  const raw = error instanceof Error ? error.message : String(error);
+  const lower = raw.toLowerCase();
+  return (
+    raw.includes('UNAVAILABLE') ||
+    raw.includes('RESOURCE_EXHAUSTED') ||
+    raw.includes('503') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('fetch failed') ||
+    lower.includes('econnreset') ||
+    lower.includes('etimedout')
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export async function generateContentWithFallback(
@@ -41,14 +94,30 @@ export async function generateContentWithFallback(
   let lastError: unknown;
 
   for (const model of GEMINI_FALLBACK_MODELS) {
-    try {
-      return await ai.models.generateContent({
-        ...params,
-        model,
-      });
-    } catch (error) {
-      lastError = error;
-      if (!isModelNotFoundError(error)) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        return await ai.models.generateContent({
+          ...params,
+          model,
+        });
+      } catch (error) {
+        lastError = error;
+        const status = getErrorStatus(error);
+        console.error(`[gemini] generateContent failed (model=${model}, attempt=${attempt + 1}):`, {
+          status,
+          message: error instanceof Error ? error.message : String(error),
+        });
+
+        if (isModelNotFoundError(error)) {
+          break;
+        }
+        if (isTransientUpstreamError(error)) {
+          if (attempt === 0) {
+            await sleep(450);
+            continue;
+          }
+          break;
+        }
         throw error;
       }
     }
@@ -68,16 +137,32 @@ export async function sendChatMessageWithFallback(
   let lastError: unknown;
 
   for (const model of GEMINI_FALLBACK_MODELS) {
-    try {
-      const chat = ai.chats.create({
-        model,
-        history: params.history,
-        config: { systemInstruction: params.systemInstruction },
-      });
-      return await chat.sendMessage({ message: params.message });
-    } catch (error) {
-      lastError = error;
-      if (!isModelNotFoundError(error)) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const chat = ai.chats.create({
+          model,
+          history: params.history,
+          config: { systemInstruction: params.systemInstruction },
+        });
+        return await chat.sendMessage({ message: params.message });
+      } catch (error) {
+        lastError = error;
+        const status = getErrorStatus(error);
+        console.error(`[gemini] chat.sendMessage failed (model=${model}, attempt=${attempt + 1}):`, {
+          status,
+          message: error instanceof Error ? error.message : String(error),
+        });
+
+        if (isModelNotFoundError(error)) {
+          break;
+        }
+        if (isTransientUpstreamError(error)) {
+          if (attempt === 0) {
+            await sleep(450);
+            continue;
+          }
+          break;
+        }
         throw error;
       }
     }
@@ -106,8 +191,18 @@ export function buildTutorSystemInstruction(params: {
   ].join('\n');
 }
 
-export function mapGeminiErrorToTurkish(error: unknown): { status: number; message: string } {
+export function mapGeminiErrorToTurkish(
+  error: unknown,
+  routeName = 'api/gemini'
+): { status: number; message: string } {
+  const status = getErrorStatus(error);
   const raw = error instanceof Error ? error.message : String(error);
+
+  console.error(`[${routeName}] Request error:`, {
+    status,
+    name: error instanceof Error ? error.name : typeof error,
+    message: raw,
+  });
 
   if (raw.includes('GEMINI_API_KEY_MISSING')) {
     return {
@@ -116,21 +211,41 @@ export function mapGeminiErrorToTurkish(error: unknown): { status: number; messa
         'Yapay zeka servisi için sunucu API anahtarı henüz yapılandırılmamış. Lütfen ortam değişkenlerini kontrol edin.',
     };
   }
-  if (raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID') || raw.includes('403') || raw.includes('400')) {
+  if (
+    status === 400 ||
+    status === 401 ||
+    status === 403 ||
+    raw.includes('PERMISSION_DENIED') ||
+    raw.includes('API_KEY_INVALID') ||
+    raw.includes('403') ||
+    raw.includes('400')
+  ) {
     return {
-      status: 400,
+      status: status === 403 ? 403 : 400,
       message:
         'Yapay zeka API anahtarı geçersiz veya izin reddedildi. Lütfen Ayarlar > Sırlar (Secrets) panelindeki GEMINI_API_KEY değerini kontrol edin.',
     };
   }
-  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
+  if (status === 429 || raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
     return {
       status: 429,
       message:
         'Şu anda çok fazla yapay zeka isteği gönderildi. Lütfen birkaç saniye bekleyip tekrar deneyin.',
     };
   }
-  if (raw.includes('NOT_FOUND') || raw.includes('404')) {
+  if (
+    status === 503 ||
+    raw.includes('UNAVAILABLE') ||
+    raw.includes('503') ||
+    raw.toLowerCase().includes('high demand')
+  ) {
+    return {
+      status: 503,
+      message:
+        'Yapay zeka servisi şu anda yoğun. Lütfen birkaç saniye bekleyip tekrar dene.',
+    };
+  }
+  if (status === 404 || raw.includes('NOT_FOUND') || raw.includes('404')) {
     return {
       status: 404,
       message:
