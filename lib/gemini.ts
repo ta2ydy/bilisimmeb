@@ -1,6 +1,11 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, type GenerateContentParameters, type GenerateContentResponse } from '@google/genai';
 
 export const GEMINI_MODEL = 'gemini-2.5-flash';
+export const GEMINI_FALLBACK_MODELS = [
+  GEMINI_MODEL,
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
+] as const;
 
 export function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -16,6 +21,69 @@ export function createGeminiClient(): GoogleGenAI {
       },
     },
   });
+}
+
+function isModelNotFoundError(error: unknown): boolean {
+  const raw = error instanceof Error ? error.message : String(error);
+  const lower = raw.toLowerCase();
+  return (
+    raw.includes('NOT_FOUND') ||
+    raw.includes('404') ||
+    lower.includes('not found') ||
+    lower.includes('is not supported for')
+  );
+}
+
+export async function generateContentWithFallback(
+  ai: GoogleGenAI,
+  params: Omit<GenerateContentParameters, 'model'>
+): Promise<GenerateContentResponse> {
+  let lastError: unknown;
+
+  for (const model of GEMINI_FALLBACK_MODELS) {
+    try {
+      return await ai.models.generateContent({
+        ...params,
+        model,
+      });
+    } catch (error) {
+      lastError = error;
+      if (!isModelNotFoundError(error)) {
+        throw error;
+      }
+    }
+  }
+
+  throw lastError;
+}
+
+export async function sendChatMessageWithFallback(
+  ai: GoogleGenAI,
+  params: {
+    history: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
+    systemInstruction: string;
+    message: string;
+  }
+): Promise<GenerateContentResponse> {
+  let lastError: unknown;
+
+  for (const model of GEMINI_FALLBACK_MODELS) {
+    try {
+      const chat = ai.chats.create({
+        model,
+        history: params.history,
+        config: { systemInstruction: params.systemInstruction },
+      });
+      return await chat.sendMessage({ message: params.message });
+    } catch (error) {
+      lastError = error;
+      if (!isModelNotFoundError(error)) {
+        throw error;
+      }
+    }
+  }
+
+  throw lastError;
 }
 
 export function buildTutorSystemInstruction(params: {

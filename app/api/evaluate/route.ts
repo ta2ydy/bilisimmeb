@@ -3,7 +3,7 @@ import { Type } from '@google/genai';
 import {
   buildTutorSystemInstruction,
   createGeminiClient,
-  GEMINI_MODEL,
+  generateContentWithFallback,
   mapGeminiErrorToTurkish,
 } from '@/lib/gemini';
 
@@ -63,8 +63,7 @@ export async function POST(req: NextRequest) {
       'Output all feedback text, strengths, and improvement tips in warm, encouraging, age-appropriate Turkish.',
     ].join('\n');
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const response = await generateContentWithFallback(ai, {
       contents: evaluationPrompt,
       config: {
         systemInstruction,

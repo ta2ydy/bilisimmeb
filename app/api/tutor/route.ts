@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   buildTutorSystemInstruction,
   createGeminiClient,
-  GEMINI_MODEL,
+  generateContentWithFallback,
   mapGeminiErrorToTurkish,
+  sendChatMessageWithFallback,
 } from '@/lib/gemini';
 
 interface ChatTurn {
@@ -52,8 +53,7 @@ export async function POST(req: NextRequest) {
         '- End with a 2-sentence "Dersten Çıkarılacak Ana Fikir" summary.',
       ].join('\n');
 
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
+      const response = await generateContentWithFallback(ai, {
         contents: prompt,
         config: { systemInstruction },
       });
@@ -71,8 +71,7 @@ export async function POST(req: NextRequest) {
         '- Include a short "Yazılıda Dikkat Et!" tip at the end.',
       ].join('\n');
 
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
+      const response = await generateContentWithFallback(ai, {
         contents: prompt,
         config: { systemInstruction },
       });
@@ -92,8 +91,7 @@ export async function POST(req: NextRequest) {
         '- Do not repeat trivial definitions; require applying the concept to the scenario.',
       ].join('\n');
 
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
+      const response = await generateContentWithFallback(ai, {
         contents: prompt,
         config: { systemInstruction },
       });
@@ -117,13 +115,11 @@ export async function POST(req: NextRequest) {
         parts: [{ text: turn.text }],
       }));
 
-    const chat = ai.chats.create({
-      model: GEMINI_MODEL,
+    const response = await sendChatMessageWithFallback(ai, {
       history: formattedHistory,
-      config: { systemInstruction },
+      systemInstruction,
+      message: cleanMessage,
     });
-
-    const response = await chat.sendMessage({ message: cleanMessage });
     return NextResponse.json({ reply: response.text ?? '' });
   } catch (error) {
     const mapped = mapGeminiErrorToTurkish(error);

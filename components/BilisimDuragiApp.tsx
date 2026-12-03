@@ -338,7 +338,7 @@ export default function BilisimDuragiApp() {
 
         {/* Center Lesson + Lab + Exam Scenarios Workspace */}
         <main className="flex-1 min-w-0 space-y-6">
-          <AnimatePresence mode="wait">
+          <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={activeLesson.id}
               initial={{ opacity: 0, y: 6 }}

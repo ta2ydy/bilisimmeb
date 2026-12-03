@@ -3,7 +3,7 @@ import { Type } from '@google/genai';
 import {
   buildTutorSystemInstruction,
   createGeminiClient,
-  GEMINI_MODEL,
+  generateContentWithFallback,
   mapGeminiErrorToTurkish,
 } from '@/lib/gemini';
 
@@ -46,8 +46,7 @@ export async function POST(req: NextRequest) {
       '- Explanations should clearly state why the correct option is right in 1-2 encouraging sentences.',
     ].join('\n');
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const response = await generateContentWithFallback(ai, {
       contents: quizPrompt,
       config: {
         systemInstruction,
